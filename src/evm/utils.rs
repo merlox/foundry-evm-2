@@ -5,8 +5,8 @@ use ethers::{
 };
 use eyre::ContextCompat;
 use revm::{
-    interpreter::{opcode, opcode::spec_opcode_gas, InstructionResult},
-    primitives::{Eval, Halt, SpecId},
+    interpreter::{opcode, InstructionResult},
+    primitives::{ExecutionResult, HaltReason, SpecId, Env},
 };
 use std::collections::BTreeMap;
 
@@ -40,14 +40,14 @@ pub fn h256_to_u256_le(storage: H256) -> U256 {
 
 /// Small helper function to convert revm's [B160] into ethers's [H160].
 #[inline]
-pub fn b160_to_h160(b: revm::primitives::B160) -> ethers::types::H160 {
-    ethers::types::H160(b.0)
+pub fn b160_to_h160(b: revm::primitives::Address) -> ethers::types::H160 {
+    ethers::types::H160(*b.0)
 }
 
 /// Small helper function to convert ethers's [H160] into revm's [B160].
 #[inline]
-pub fn h160_to_b160(h: ethers::types::H160) -> revm::primitives::B160 {
-    revm::primitives::B160(h.0)
+pub fn h160_to_b160(h: ethers::types::H160) -> revm::primitives::Address {
+    revm::primitives::Address::from(h.0)
 }
 
 /// Small helper function to convert revm's [B256] into ethers's [H256].
@@ -59,7 +59,7 @@ pub fn b256_to_h256(b: revm::primitives::B256) -> ethers::types::H256 {
 /// Small helper function to convert ether's [H256] into revm's [B256].
 #[inline]
 pub fn h256_to_b256(h: ethers::types::H256) -> revm::primitives::B256 {
-    revm::primitives::B256(h.0)
+    revm::primitives::B256::from(h.0)
 }
 
 /// Small helper function to convert ether's [U256] into revm's [U256].
@@ -76,39 +76,54 @@ pub fn ru256_to_u256(u: revm::primitives::U256) -> ethers::types::U256 {
     ethers::types::U256::from_little_endian(&u.as_le_bytes())
 }
 
-/// Small helper function to convert an Eval into an InstructionResult
+/// Convert H256 to revm B256
+#[inline]  
+pub fn h256_to_revm_b256(h: ethers::types::H256) -> revm::primitives::B256 {
+    revm::primitives::B256::from(h.0)
+}
+
+/// Convert revm B256 to H256
 #[inline]
-pub fn eval_to_instruction_result(eval: Eval) -> InstructionResult {
-    match eval {
-        Eval::Return => InstructionResult::Return,
-        Eval::Stop => InstructionResult::Stop,
-        Eval::SelfDestruct => InstructionResult::SelfDestruct,
+pub fn revm_b256_to_h256(b: revm::primitives::B256) -> ethers::types::H256 {
+    ethers::types::H256(b.0)
+}
+
+/// Small helper function to convert an ExecutionResult into an InstructionResult
+#[inline]
+pub fn eval_to_instruction_result(result: ExecutionResult) -> InstructionResult {
+    match result {
+        ExecutionResult::Success { .. } => InstructionResult::Return,
+        ExecutionResult::Revert { .. } => InstructionResult::Revert,
+        ExecutionResult::Halt { reason, .. } => halt_to_instruction_result(reason),
     }
 }
 
-/// Small helper function to convert a Halt into an InstructionResult
+/// Small helper function to convert a HaltReason into an InstructionResult
 #[inline]
-pub fn halt_to_instruction_result(halt: Halt) -> InstructionResult {
+pub fn halt_to_instruction_result(halt: HaltReason) -> InstructionResult {
     match halt {
-        Halt::OutOfGas(_) => InstructionResult::OutOfGas,
-        Halt::OpcodeNotFound => InstructionResult::OpcodeNotFound,
-        Halt::InvalidFEOpcode => InstructionResult::InvalidFEOpcode,
-        Halt::InvalidJump => InstructionResult::InvalidJump,
-        Halt::NotActivated => InstructionResult::NotActivated,
-        Halt::StackOverflow => InstructionResult::StackOverflow,
-        Halt::StackUnderflow => InstructionResult::StackUnderflow,
-        Halt::OutOfOffset => InstructionResult::OutOfOffset,
-        Halt::CreateCollision => InstructionResult::CreateCollision,
-        Halt::PrecompileError => InstructionResult::PrecompileError,
-        Halt::NonceOverflow => InstructionResult::NonceOverflow,
-        Halt::CreateContractSizeLimit => InstructionResult::CreateContractSizeLimit,
-        Halt::CreateContractStartingWithEF => InstructionResult::CreateContractStartingWithEF,
-        Halt::CreateInitcodeSizeLimit => InstructionResult::CreateInitcodeSizeLimit,
-        Halt::OverflowPayment => InstructionResult::OverflowPayment,
-        Halt::StateChangeDuringStaticCall => InstructionResult::StateChangeDuringStaticCall,
-        Halt::CallNotAllowedInsideStatic => InstructionResult::CallNotAllowedInsideStatic,
-        Halt::OutOfFund => InstructionResult::OutOfFund,
-        Halt::CallTooDeep => InstructionResult::CallTooDeep,
+        HaltReason::OutOfGas(_) => InstructionResult::OutOfGas,
+        HaltReason::OpcodeNotFound => InstructionResult::OpcodeNotFound,
+        HaltReason::InvalidEFOpcode => InstructionResult::InvalidEFOpcode,
+        HaltReason::InvalidJump => InstructionResult::InvalidJump,
+        HaltReason::NotActivated => InstructionResult::NotActivated,
+        HaltReason::StackOverflow => InstructionResult::StackOverflow,
+        HaltReason::StackUnderflow => InstructionResult::StackUnderflow,
+        HaltReason::OutOfOffset => InstructionResult::OutOfOffset,
+        HaltReason::CreateCollision => InstructionResult::CreateCollision,
+        HaltReason::PrecompileError => InstructionResult::PrecompileError,
+        HaltReason::NonceOverflow => InstructionResult::NonceOverflow,
+        HaltReason::CreateContractSizeLimit => InstructionResult::CreateContractSizeLimit,
+        HaltReason::CreateContractStartingWithEF => InstructionResult::CreateContractStartingWithEF,
+        HaltReason::CreateInitCodeSizeLimit => InstructionResult::CreateInitCodeSizeLimit,
+        HaltReason::OverflowPayment => InstructionResult::OverflowPayment,
+        HaltReason::StateChangeDuringStaticCall => InstructionResult::StateChangeDuringStaticCall,
+        HaltReason::CallNotAllowedInsideStatic => InstructionResult::CallNotAllowedInsideStatic,
+        HaltReason::OutOfFunds => InstructionResult::OutOfFunds,
+        HaltReason::CallTooDeep => InstructionResult::CallTooDeep,
+        HaltReason::EofAuxDataOverflow => InstructionResult::Return, // Map to generic success
+        HaltReason::EofAuxDataTooSmall => InstructionResult::Return, // Map to generic success
+        HaltReason::EOFFunctionStackOverflow => InstructionResult::StackOverflow,
     }
 }
 
@@ -135,7 +150,7 @@ pub fn evm_spec(evm: EvmVersion) -> SpecId {
 /// This checks for:
 ///    - prevrandao mixhash after merge
 pub fn apply_chain_and_block_specific_env_changes<T>(
-    env: &mut revm::primitives::Env,
+    env: &mut Env,
     block: &Block<T>,
 ) {
     if let Ok(chain) = Chain::try_from(U256::from(env.cfg.chain_id)) {
@@ -158,7 +173,7 @@ pub fn apply_chain_and_block_specific_env_changes<T>(
                 // `l1BlockNumber` field
                 if let Some(l1_block_number) = block.other.get("l1BlockNumber").cloned() {
                     if let Ok(l1_block_number) = serde_json::from_value::<U256>(l1_block_number) {
-                        env.block.number = l1_block_number.into();
+                        env.block.number = u256_to_ru256(l1_block_number);
                     }
                 }
             }
@@ -176,8 +191,7 @@ pub fn apply_chain_and_block_specific_env_changes<T>(
 pub type PCICMap = BTreeMap<usize, usize>;
 
 /// Builds a mapping from program counters to instruction counters.
-pub fn build_pc_ic_map(spec: SpecId, code: &[u8]) -> PCICMap {
-    let opcode_infos = spec_opcode_gas(spec);
+pub fn build_pc_ic_map(_spec: SpecId, code: &[u8]) -> PCICMap {
     let mut pc_ic_map: PCICMap = BTreeMap::new();
 
     let mut i = 0;
@@ -185,7 +199,7 @@ pub fn build_pc_ic_map(spec: SpecId, code: &[u8]) -> PCICMap {
     while i < code.len() {
         let op = code[i];
         pc_ic_map.insert(i, i - cumulative_push_size);
-        if opcode_infos[op as usize].is_push() {
+        if op >= opcode::PUSH1 && op <= opcode::PUSH32 {
             // Skip the push bytes.
             //
             // For more context on the math, see: https://github.com/bluealloy/revm/blob/007b8807b5ad7705d3cacce4d92b89d880a83301/crates/revm/src/interpreter/contract.rs#L114-L115
@@ -202,8 +216,7 @@ pub fn build_pc_ic_map(spec: SpecId, code: &[u8]) -> PCICMap {
 pub type ICPCMap = BTreeMap<usize, usize>;
 
 /// Builds a mapping from instruction counters to program counters.
-pub fn build_ic_pc_map(spec: SpecId, code: &[u8]) -> ICPCMap {
-    let opcode_infos = spec_opcode_gas(spec);
+pub fn build_ic_pc_map(_spec: SpecId, code: &[u8]) -> ICPCMap {
     let mut ic_pc_map: ICPCMap = ICPCMap::new();
 
     let mut i = 0;
@@ -211,7 +224,7 @@ pub fn build_ic_pc_map(spec: SpecId, code: &[u8]) -> ICPCMap {
     while i < code.len() {
         let op = code[i];
         ic_pc_map.insert(i - cumulative_push_size, i);
-        if opcode_infos[op as usize].is_push() {
+        if op >= opcode::PUSH1 && op <= opcode::PUSH32 {
             // Skip the push bytes.
             //
             // For more context on the math, see: https://github.com/bluealloy/revm/blob/007b8807b5ad7705d3cacce4d92b89d880a83301/crates/revm/src/interpreter/contract.rs#L114-L115

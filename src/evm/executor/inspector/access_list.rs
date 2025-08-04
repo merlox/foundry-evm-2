@@ -7,20 +7,28 @@ use ethers::{
 };
 use hashbrown::{HashMap, HashSet};
 use revm::{
-    interpreter::{opcode, InstructionResult, Interpreter},
+    Database, Inspector,
+    interpreter::{opcode, Interpreter},
     precompile::Precompiles,
     primitives::SpecId,
-    Database, EVMData, Inspector,
 };
 use std::fmt;
 
 use crate::evm::utils::{b160_to_h160, ru256_to_u256};
 
 pub fn get_precompiles_for(spec_id: SpecId) -> Vec<Address> {
-    Precompiles::new(to_precompile_id(spec_id))
+    match spec_id {
+        SpecId::HOMESTEAD | SpecId::FRONTIER | SpecId::FRONTIER_THAWING | SpecId::DAO_FORK | SpecId::TANGERINE | SpecId::SPURIOUS_DRAGON => 
+            Precompiles::homestead(),
+        SpecId::BYZANTIUM | SpecId::CONSTANTINOPLE | SpecId::PETERSBURG => 
+            Precompiles::byzantium(),
+        SpecId::ISTANBUL | SpecId::MUIR_GLACIER => 
+            Precompiles::istanbul(),
+        _ => Precompiles::berlin(),
+    }
         .addresses()
         .into_iter()
-        .map(|item| H160::from_slice(item))
+        .map(|item| H160::from_slice(&*item.0))
         .collect()
 }
 
@@ -72,28 +80,7 @@ impl<'a> fmt::Debug for HexDisplay<'a> {
     }
 }
 
-pub fn to_precompile_id(spec_id: SpecId) -> revm::precompile::SpecId {
-    match spec_id {
-        SpecId::FRONTIER
-        | SpecId::FRONTIER_THAWING
-        | SpecId::HOMESTEAD
-        | SpecId::DAO_FORK
-        | SpecId::TANGERINE
-        | SpecId::SPURIOUS_DRAGON => revm::precompile::SpecId::HOMESTEAD,
-        SpecId::BYZANTIUM | SpecId::CONSTANTINOPLE | SpecId::PETERSBURG => {
-            revm::precompile::SpecId::BYZANTIUM
-        }
-        SpecId::ISTANBUL | SpecId::MUIR_GLACIER => revm::precompile::SpecId::ISTANBUL,
-        SpecId::BERLIN
-        | SpecId::LONDON
-        | SpecId::ARROW_GLACIER
-        | SpecId::GRAY_GLACIER
-        | SpecId::MERGE
-        | SpecId::SHANGHAI
-        | SpecId::CANCUN
-        | SpecId::LATEST => revm::precompile::SpecId::BERLIN,
-    }
-}
+
 
 /// An inspector that collects touched accounts and storage slots.
 #[derive(Default, Debug)]
@@ -141,15 +128,19 @@ impl<DB: Database> Inspector<DB> for AccessListTracer {
     fn step(
         &mut self,
         interpreter: &mut Interpreter,
-        _data: &mut EVMData<'_, DB>,
-    ) -> InstructionResult {
+        _data: &mut revm::EvmContext<DB>,
+    ) {
         let pc = interpreter.program_counter();
-        let op = interpreter.contract.bytecode.bytecode()[pc];
+        let op = if pc < interpreter.bytecode.len() {
+            interpreter.bytecode[pc]
+        } else {
+            return; // Invalid PC, exit early
+        };
 
         match op {
             opcode::SLOAD | opcode::SSTORE => {
-                if let Ok(slot) = interpreter.stack().peek(0) {
-                    let cur_contract = interpreter.contract.address;
+                if let Ok(slot) = interpreter.stack.peek(0) {
+                    let cur_contract = interpreter.contract.target_address;
                     self.access_list
                         .entry(b160_to_h160(cur_contract))
                         .or_default()
@@ -161,7 +152,7 @@ impl<DB: Database> Inspector<DB> for AccessListTracer {
             | opcode::EXTCODESIZE
             | opcode::BALANCE
             | opcode::SELFDESTRUCT => {
-                if let Ok(slot) = interpreter.stack().peek(0) {
+                if let Ok(slot) = interpreter.stack.peek(0) {
                     let addr: Address = H256::from_uint(&ru256_to_u256(slot)).into();
                     if !self.excluded.contains(&addr) {
                         self.access_list.entry(addr).or_default();
@@ -169,7 +160,7 @@ impl<DB: Database> Inspector<DB> for AccessListTracer {
                 }
             }
             opcode::DELEGATECALL | opcode::CALL | opcode::STATICCALL | opcode::CALLCODE => {
-                if let Ok(slot) = interpreter.stack().peek(1) {
+                if let Ok(slot) = interpreter.stack.peek(1) {
                     let addr: Address = H256::from_uint(&ru256_to_u256(slot)).into();
                     if !self.excluded.contains(&addr) {
                         self.access_list.entry(addr).or_default();
@@ -178,7 +169,5 @@ impl<DB: Database> Inspector<DB> for AccessListTracer {
             }
             _ => (),
         }
-
-        InstructionResult::Continue
     }
 }
